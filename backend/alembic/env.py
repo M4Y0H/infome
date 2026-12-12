@@ -3,9 +3,13 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.catalog import models as catalog_models  # noqa: F401
 from app.core.config import get_settings
 from app.db.session import Base
+from app.modules.catalogue import models as catalogue_models  # noqa: F401
+from app.modules.locations import models as location_models  # noqa: F401
+from app.modules.materials import models as material_models  # noqa: F401
+from app.modules.merchants import models as merchant_models  # noqa: F401
+from app.modules.recommendations import models as recommendation_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

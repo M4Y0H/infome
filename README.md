@@ -1,6 +1,6 @@
 # Infome
 
-Infome is an AI-powered clothing discovery platform for finding products across online retailers and physical stores in Nigeria.
+Infome is an AI-powered fashion discovery and intelligence platform for finding clothing, footwear, bags, watches, jewellery, accessories, fragrances, and other fashion products across online retailers and physical stores.
 
 ## Stack
 
@@ -13,12 +13,17 @@ Infome is an AI-powered clothing discovery platform for finding products across 
 ## Repository layout
 
 - `frontend/`: Next.js web application
-- `backend/`: FastAPI modular monolith and database migrations
+- `backend/app/api/`: FastAPI routes and request dependencies
+- `backend/app/core/`: configuration and logging
+- `backend/app/db/`: database engine, sessions, and declarative base
+- `backend/app/modules/`: catalogue, merchants, locations, materials, recommendations, and search
+- `backend/alembic/`: database migrations
+- `backend/tests/`: backend unit and integration tests
 - `ai/`: independent AI model implementations and interfaces
-- `data-ingestion/`: retailer and store ingestion jobs
 - `infrastructure/`: database and deployment configuration
 - `docs/`: architecture and operational documentation
-- `tests/`: cross-component tests
+
+The catalogue uses a hierarchical product taxonomy and extensible attributes, supports evidence-backed material intelligence, and models physical merchant branches separately from online merchants. See [docs/architecture.md](docs/architecture.md) for nearby discovery and recommendation foundations.
 
 ## Development
 

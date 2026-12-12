@@ -8,8 +8,10 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.catalog.models import Material, MaterialEvidence, Merchant, Product, ProductListing
 from app.db.session import Base
+from app.modules.catalogue.models import Product, ProductCategory, ProductListing
+from app.modules.materials.models import Material, MaterialEvidence
+from app.modules.merchants.models import Merchant
 
 
 @pytest.fixture
@@ -70,6 +72,31 @@ def test_product_supports_independent_listings_from_multiple_merchants(
     assert loaded_product.price_minor is None
 
 
+def test_product_category_hierarchy_and_attributes_are_extensible(
+    db_session: Session,
+) -> None:
+    footwear = ProductCategory(
+        name="Footwear",
+        attributes_schema={"shoe_size": {"type": "number"}},
+    )
+    sneakers = ProductCategory(name="Sneakers", parent=footwear)
+    product = Product(
+        name="Leather sneaker",
+        category="Sneakers",
+        category_node=sneakers,
+        attributes={"shoe_size": 42, "upper_material": "leather"},
+    )
+    db_session.add(product)
+    db_session.commit()
+
+    loaded_product = db_session.get(Product, product.id)
+    assert loaded_product is not None
+    assert loaded_product.category_node is not None
+    assert loaded_product.category_node.parent is not None
+    assert loaded_product.category_node.parent.name == "Footwear"
+    assert loaded_product.attributes["shoe_size"] == 42
+
+
 def test_conflicting_material_claims_keep_independent_evidence(
     db_session: Session,
 ) -> None:
@@ -86,6 +113,7 @@ def test_conflicting_material_claims_keep_independent_evidence(
                 evidence_type="manufacturer_label",
                 confidence=Decimal("0.990"),
                 verification_status="verified",
+                component="main body",
             ),
             MaterialEvidence(
                 material=material,
@@ -95,6 +123,15 @@ def test_conflicting_material_claims_keep_independent_evidence(
                 raw_evidence="Cotton blend",
                 evidence_type="retailer_description",
                 confidence=Decimal("0.700"),
+                component="lining",
+            ),
+            MaterialEvidence(
+                material=material,
+                material_name="Cotton",
+                source_url=None,
+                raw_evidence="Cotton strap",
+                evidence_type="merchant_submission",
+                component="strap",
             ),
         ]
     )
@@ -104,12 +141,14 @@ def test_conflicting_material_claims_keep_independent_evidence(
     claims = db_session.scalars(
         select(MaterialEvidence).where(MaterialEvidence.product_id == product.id)
     ).all()
-    assert len(claims) == 2
+    assert len(claims) == 3
     assert {claim.percentage for claim in claims} == {
+        None,
         Decimal("100.00"),
         Decimal("80.00"),
     }
     assert {claim.source_url for claim in claims} == {
+        None,
         "https://brand.example/materials",
         "https://retailer.example/product",
     }

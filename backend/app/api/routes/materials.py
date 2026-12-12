@@ -4,9 +4,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.catalog import repository
-from app.catalog.schemas import MaterialEvidenceRead, MaterialPage, MaterialRead
-from app.db.session import get_db
+from app.api.dependencies import get_db
+from app.modules.materials import repository
+from app.modules.materials.schemas import MaterialEvidenceRead, MaterialPage, MaterialRead
 
 router = APIRouter(prefix="/api/v1/materials", tags=["materials"])
 DatabaseSession = Annotated[Session, Depends(get_db)]

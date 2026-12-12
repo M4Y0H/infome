@@ -1,20 +1,18 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.catalog.models import (
-    Material,
-    MaterialEvidence,
-    Merchant,
+from app.modules.catalogue.models import (
     Product,
+    ProductCategory,
     ProductImage,
     ProductListing,
 )
-from app.catalog.schemas import (
-    MerchantCreate,
+from app.modules.catalogue.schemas import (
+    ProductCategoryCreate,
     ProductCreate,
     ProductListingCreate,
     ProductListingUpdate,
@@ -31,9 +29,21 @@ def _product_filters(
 ) -> list[ColumnElement[bool]]:
     filters: list[ColumnElement[bool]] = []
     if name:
-        filters.append(Product.name.ilike(f"%{name}%"))
+        match = f"%{name}%"
+        filters.append(
+            or_(
+                Product.name.ilike(match),
+                Product.description.ilike(match),
+                Product.brand.ilike(match),
+            )
+        )
     if category:
-        filters.append(Product.category == category)
+        filters.append(
+            or_(
+                Product.category == category,
+                Product.category_node.has(ProductCategory.name == category),
+            )
+        )
     if brand:
         filters.append(Product.brand == brand)
     listing_filters = []
@@ -92,6 +102,26 @@ def get_product(session: Session, product_id: UUID) -> Product | None:
 
 def create_product(session: Session, data: ProductCreate) -> Product:
     product_data = data.model_dump(exclude={"images"})
+    category_node = None
+    if data.category_id is not None:
+        category_node = session.get(ProductCategory, data.category_id)
+        if category_node is None:
+            raise ValueError("Product category does not exist.")
+        if data.category and category_node.name != data.category:
+            raise ValueError("category and category_id refer to different categories.")
+    elif data.category:
+        category_node = session.scalar(
+            select(ProductCategory).where(
+                func.lower(ProductCategory.name) == data.category.strip().lower(),
+                ProductCategory.parent_id.is_(None),
+            )
+        )
+        if category_node is None:
+            category_node = ProductCategory(name=data.category)
+            session.add(category_node)
+            session.flush()
+    product_data["category_id"] = category_node.id if category_node else None
+    product_data["category"] = category_node.name if category_node else data.category
     product = Product(**product_data)
     product.images = [
         ProductImage(
@@ -109,32 +139,27 @@ def create_product(session: Session, data: ProductCreate) -> Product:
     return created_product
 
 
-def list_merchants(
+def create_product_category(
+    session: Session, data: ProductCategoryCreate
+) -> ProductCategory:
+    category = ProductCategory(**data.model_dump())
+    session.add(category)
+    session.commit()
+    session.refresh(category)
+    return category
+
+
+def list_product_categories(
     session: Session, *, limit: int, offset: int
-) -> tuple[Sequence[Merchant], int]:
-    total = session.scalar(select(func.count()).select_from(Merchant)) or 0
-    merchants = session.scalars(
-        select(Merchant)
-        .order_by(Merchant.name, Merchant.id)
+) -> tuple[Sequence[ProductCategory], int]:
+    total = session.scalar(select(func.count()).select_from(ProductCategory)) or 0
+    categories = session.scalars(
+        select(ProductCategory)
+        .order_by(ProductCategory.parent_id, ProductCategory.name, ProductCategory.id)
         .limit(limit)
         .offset(offset)
     ).all()
-    return merchants, total
-
-
-def get_merchant(session: Session, merchant_id: UUID) -> Merchant | None:
-    return session.get(Merchant, merchant_id)
-
-
-def create_merchant(session: Session, data: MerchantCreate) -> Merchant:
-    merchant_data = data.model_dump()
-    if data.website is not None:
-        merchant_data["website"] = str(data.website)
-    merchant = Merchant(**merchant_data)
-    session.add(merchant)
-    session.commit()
-    session.refresh(merchant)
-    return merchant
+    return categories, total
 
 
 def list_product_listings(
@@ -205,37 +230,3 @@ def update_product_listing(
 def delete_product_listing(session: Session, listing: ProductListing) -> None:
     session.delete(listing)
     session.commit()
-
-
-def get_product_material_evidence(
-    session: Session, product_id: UUID
-) -> Sequence[MaterialEvidence]:
-    return session.scalars(
-        select(MaterialEvidence)
-        .where(MaterialEvidence.product_id == product_id)
-        .order_by(MaterialEvidence.material_name, MaterialEvidence.retrieved_at.desc())
-    ).all()
-
-
-def list_materials(
-    session: Session, *, limit: int, offset: int
-) -> tuple[Sequence[Material], int]:
-    total = session.scalar(select(func.count()).select_from(Material)) or 0
-    materials = session.scalars(
-        select(Material).order_by(Material.name, Material.id).limit(limit).offset(offset)
-    ).all()
-    return materials, total
-
-
-def get_material(session: Session, material_id: UUID) -> Material | None:
-    return session.get(Material, material_id)
-
-
-def list_material_evidence(
-    session: Session, material_id: UUID
-) -> Sequence[MaterialEvidence]:
-    return session.scalars(
-        select(MaterialEvidence)
-        .where(MaterialEvidence.material_id == material_id)
-        .order_by(MaterialEvidence.retrieved_at.desc(), MaterialEvidence.id)
-    ).all()

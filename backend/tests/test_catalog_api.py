@@ -9,8 +9,10 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.catalog.models import Material, MaterialEvidence, Product
-from app.db.session import Base, get_db
+from app.api.dependencies import get_db
+from app.db.session import Base
+from app.modules.catalogue.models import Product
+from app.modules.materials.models import Material, MaterialEvidence
 from app.main import app
 
 
@@ -90,10 +92,14 @@ def test_product_create_retrieve_filter_and_paginate(
         "/api/v1/products",
         params={"category": "Tops", "name": "linen", "limit": 1, "offset": 1},
     )
+    first_page = client.get(
+        "/api/v1/products",
+        params={"category": "Tops", "name": "linen", "limit": 1, "offset": 0},
+    )
     assert filtered.status_code == 200
     assert filtered.json()["total"] == 2
     assert len(filtered.json()["items"]) == 1
-    assert filtered.json()["items"][0]["id"] != first_data["id"]
+    assert first_page.json()["items"][0]["id"] != filtered.json()["items"][0]["id"]
 
     retrieved = client.get(f"/api/v1/products/{first_data['id']}")
     assert retrieved.status_code == 200
@@ -110,6 +116,60 @@ def test_product_validation_and_not_found(api_client: tuple[TestClient, Engine])
     assert invalid.status_code == 422
     assert missing.status_code == 404
     assert invalid_limit.status_code == 422
+
+
+def test_category_specific_attributes_and_recommendations(
+    api_client: tuple[TestClient, Engine],
+) -> None:
+    client, _ = api_client
+    category = client.post(
+        "/api/v1/categories",
+        json={
+            "name": "Footwear",
+            "attributes_schema": {"shoe_size": {"type": "number"}},
+        },
+    )
+    child = client.post(
+        "/api/v1/categories",
+        json={"name": "Sneakers", "parent_id": category.json()["id"]},
+    )
+    product = client.post(
+        "/api/v1/products",
+        json={
+            "name": "Everyday sneaker",
+            "category_id": child.json()["id"],
+            "attributes": {"shoe_size": 42, "sole_material": "rubber"},
+        },
+    )
+    alternative = client.post(
+        "/api/v1/products",
+        json={"name": "Alternative sneaker"},
+    )
+
+    assert category.status_code == 201
+    assert child.status_code == 201
+    assert product.status_code == 201
+    assert product.json()["category"] == "Sneakers"
+    assert product.json()["attributes"]["shoe_size"] == 42
+
+    recommendation = client.post(
+        f"/api/v1/products/{product.json()['id']}/recommendations",
+        json={
+            "recommended_product_id": alternative.json()["id"],
+            "recommendation_type": "alternative",
+        },
+    )
+    listed_recommendations = client.get(
+        f"/api/v1/products/{product.json()['id']}/recommendations"
+    )
+
+    assert recommendation.status_code == 201
+    assert recommendation.json()["source"] == "curated"
+    assert recommendation.json()["score"] is None
+    assert listed_recommendations.json()["total"] == 1
+    assert listed_recommendations.json()["items"][0]["recommended_product"]["name"] == (
+        "Alternative sneaker"
+    )
 
 
 def test_merchant_create_retrieve_and_paginate(
@@ -140,6 +200,89 @@ def test_merchant_create_retrieve_and_paginate(
     assert page.status_code == 200
     assert page.json()["total"] == 2
     assert len(page.json()["items"]) == 1
+
+
+def test_branch_locations_support_city_search_and_keep_distance_unknown(
+    api_client: tuple[TestClient, Engine],
+) -> None:
+    client, _ = api_client
+    merchant = client.post(
+        "/api/v1/merchants",
+        json={
+            "name": "Style House",
+            "locations": [
+                {
+                    "name": "Ikeja Branch",
+                    "address": "12 Allen Avenue",
+                    "city": "Lagos",
+                    "town": "Ikeja",
+                    "state": "Lagos",
+                    "country": "Nigeria",
+                    "latitude": 6.6018,
+                    "longitude": 3.3515,
+                }
+            ],
+        },
+    )
+    merchant_id = merchant.json()["id"]
+    second_location = client.post(
+        f"/api/v1/merchants/{merchant_id}/locations",
+        json={
+            "name": "Victoria Island Branch",
+            "city": "Lagos",
+            "state": "Lagos",
+            "country": "Nigeria",
+        },
+    )
+    product = client.post(
+        "/api/v1/products", json={"name": "Leather handbag"}
+    ).json()
+    listing = client.post(
+        f"/api/v1/products/{product['id']}/listings",
+        json={
+            "merchant_id": merchant_id,
+            "location_id": merchant.json()["locations"][0]["id"],
+            "product_url": "https://style.example/handbag",
+            "availability": "in_stock",
+        },
+    )
+
+    city_search = client.get(
+        "/api/v1/discovery/nearby",
+        params={"city_or_town": "Lagos", "query": "handbag"},
+    )
+    town_search = client.get(
+        "/api/v1/discovery/nearby",
+        params={"city_or_town": "Ikeja"},
+    )
+    town_stores = client.get(
+        "/api/v1/discovery/nearby/stores",
+        params={"city_or_town": "Ikeja"},
+    )
+    invalid_coordinates = client.get(
+        "/api/v1/discovery/nearby", params={"latitude": 6.5}
+    )
+    unavailable_gps = client.get(
+        "/api/v1/discovery/nearby",
+        params={"latitude": 6.5, "longitude": 3.3},
+    )
+
+    assert merchant.status_code == 201
+    assert len(merchant.json()["locations"]) == 1
+    assert second_location.status_code == 201
+    assert listing.status_code == 201
+    assert city_search.status_code == 200
+    assert city_search.json()["total"] == 1
+    assert city_search.json()["items"][0]["distance_meters"] is None
+    assert town_search.status_code == 200
+    assert town_search.json()["total"] == 1
+    assert town_search.json()["items"][0]["distance_meters"] is None
+    assert town_stores.status_code == 200
+    assert town_stores.json()["total"] == 1
+    assert town_stores.json()["items"][0]["location"]["name"] == "Ikeja Branch"
+    assert town_stores.json()["items"][0]["distance_meters"] is None
+    assert invalid_coordinates.status_code == 422
+    assert unavailable_gps.status_code == 503
 
 
 def test_merchant_coordinates_must_be_paired(

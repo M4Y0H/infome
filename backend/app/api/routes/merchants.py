@@ -4,9 +4,18 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.catalog import repository
-from app.catalog.schemas import MerchantCreate, MerchantPage, MerchantRead
-from app.db.session import get_db
+from app.api.dependencies import get_db
+from app.modules.locations import repository as locations_repository
+from app.modules.locations.schemas import (
+    MerchantLocationCreate,
+    MerchantLocationRead,
+)
+from app.modules.merchants import repository
+from app.modules.merchants.schemas import (
+    MerchantCreate,
+    MerchantPage,
+    MerchantRead,
+)
 
 router = APIRouter(prefix="/api/v1/merchants", tags=["merchants"])
 DatabaseSession = Annotated[Session, Depends(get_db)]
@@ -33,3 +42,19 @@ def get_merchant(merchant_id: UUID, session: DatabaseSession) -> MerchantRead:
     if merchant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Merchant not found.")
     return merchant
+
+
+@router.post(
+    "/{merchant_id}/locations",
+    response_model=MerchantLocationRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_merchant_location(
+    merchant_id: UUID,
+    data: MerchantLocationCreate,
+    session: DatabaseSession,
+) -> MerchantLocationRead:
+    merchant = repository.get_merchant(session, merchant_id)
+    if merchant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Merchant not found.")
+    return locations_repository.add_merchant_location(session, merchant, data)
