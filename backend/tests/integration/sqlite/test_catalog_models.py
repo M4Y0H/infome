@@ -1,35 +1,22 @@
 from collections.abc import Iterator
 from decimal import Decimal
-from sqlite3 import Connection as SQLiteConnection
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.session import Base
 from app.modules.catalogue.models import Product, ProductCategory, ProductListing
 from app.modules.materials.models import Material, MaterialEvidence
 from app.modules.merchants.models import Merchant
 
 
 @pytest.fixture
-def db_session() -> Iterator[Session]:
-    engine = create_engine("sqlite://")
-
-    @event.listens_for(engine, "connect")
-    def enable_foreign_keys(
-        dbapi_connection: SQLiteConnection, connection_record: object
-    ) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
+def db_session(sqlite_engine: Engine) -> Iterator[Session]:
+    with Session(sqlite_engine) as session:
         yield session
-    engine.dispose()
 
 
 def test_product_supports_independent_listings_from_multiple_merchants(

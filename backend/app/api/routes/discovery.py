@@ -17,17 +17,12 @@ router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
 DatabaseSession = Annotated[Session, Depends(get_db)]
 
 
-@router.get("/nearby", response_model=NearbyProductPage)
-def search_nearby_products(
-    session: DatabaseSession,
-    latitude: Annotated[Decimal | None, Query(ge=-90, le=90)] = None,
-    longitude: Annotated[Decimal | None, Query(ge=-180, le=180)] = None,
-    city_or_town: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
-    country: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
-    query: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> NearbyProductPage:
+def _validate_discovery_location(
+    session: Session,
+    latitude: Decimal | None,
+    longitude: Decimal | None,
+    city_or_town: str | None,
+) -> None:
     has_latitude = latitude is not None
     has_longitude = longitude is not None
     if has_latitude != has_longitude:
@@ -45,6 +40,20 @@ def search_nearby_products(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GPS nearby search requires the PostGIS database.",
         )
+
+
+@router.get("/nearby", response_model=NearbyProductPage)
+def search_nearby_products(
+    session: DatabaseSession,
+    latitude: Annotated[Decimal | None, Query(ge=-90, le=90)] = None,
+    longitude: Annotated[Decimal | None, Query(ge=-180, le=180)] = None,
+    city_or_town: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
+    country: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
+    query: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> NearbyProductPage:
+    _validate_discovery_location(session, latitude, longitude, city_or_town)
 
     results, total = repository.search_nearby_products(
         session,
@@ -84,23 +93,8 @@ def search_nearby_stores(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> NearbyStorePage:
-    has_latitude = latitude is not None
-    has_longitude = longitude is not None
-    if has_latitude != has_longitude:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="latitude and longitude must be provided together.",
-        )
-    if has_latitude == (city_or_town is not None):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Provide either GPS coordinates or a city/town.",
-        )
-    if latitude is not None and session.get_bind().dialect.name != "postgresql":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GPS nearby search requires the PostGIS database.",
-        )
+    _validate_discovery_location(session, latitude, longitude, city_or_town)
+
     results, total = repository.search_nearby_stores(
         session,
         latitude=latitude,

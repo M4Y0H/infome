@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from app.db import models as registered_models  # noqa: F401
 from app.modules.catalogue.models import Product, ProductListing
 from app.modules.locations.models import MerchantLocation
 from app.modules.merchants.models import Merchant

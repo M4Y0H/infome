@@ -149,6 +149,12 @@ def create_product_category(
     return category
 
 
+def get_product_category(
+    session: Session, category_id: UUID
+) -> ProductCategory | None:
+    return session.get(ProductCategory, category_id)
+
+
 def list_product_categories(
     session: Session, *, limit: int, offset: int
 ) -> tuple[Sequence[ProductCategory], int]:

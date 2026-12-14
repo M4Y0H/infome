@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from app.db import models as registered_models # noqa: F401
 from app.api.routes.categories import router as categories_router
 from app.api.routes.discovery import router as discovery_router
 from app.api.routes.health import router as health_router
@@ -8,6 +9,7 @@ from app.api.routes.materials import router as materials_router
 from app.api.routes.merchants import router as merchants_router
 from app.api.routes.products import router as products_router
 from app.core.logging import configure_logging
+
 
 configure_logging()
 

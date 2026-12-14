@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db
 from app.modules.catalogue import repository
-from app.modules.catalogue.models import ProductCategory
 from app.modules.catalogue.schemas import (
     ProductCategoryCreate,
     ProductCategoryPage,
@@ -21,7 +20,10 @@ DatabaseSession = Annotated[Session, Depends(get_db)]
 def create_category(
     data: ProductCategoryCreate, session: DatabaseSession
 ) -> ProductCategoryRead:
-    if data.parent_id is not None and session.get(ProductCategory, data.parent_id) is None:
+    if (
+        data.parent_id is not None
+        and repository.get_product_category(session, data.parent_id) is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Parent category not found."
         )

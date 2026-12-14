@@ -1,48 +1,29 @@
 from collections.abc import Iterator
 from decimal import Decimal
-from sqlite3 import Connection as SQLiteConnection
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
 from app.api.dependencies import get_db
-from app.db.session import Base
 from app.modules.catalogue.models import Product
 from app.modules.materials.models import Material, MaterialEvidence
 from app.main import app
 
 
 @pytest.fixture
-def api_client() -> Iterator[tuple[TestClient, Engine]]:
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine, "connect")
-    def enable_foreign_keys(
-        dbapi_connection: SQLiteConnection, connection_record: object
-    ) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    Base.metadata.create_all(engine)
-
+def api_client(sqlite_engine: Engine) -> Iterator[tuple[TestClient, Engine]]:
     def override_get_db() -> Iterator[Session]:
-        with Session(engine) as session:
+        with Session(sqlite_engine) as session:
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as client:
-        yield client, engine
-    app.dependency_overrides.pop(get_db, None)
-    engine.dispose()
+    try:
+        with TestClient(app) as client:
+            yield client, sqlite_engine
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_product_create_retrieve_filter_and_paginate(
@@ -129,6 +110,13 @@ def test_category_specific_attributes_and_recommendations(
             "attributes_schema": {"shoe_size": {"type": "number"}},
         },
     )
+    missing_parent = client.post(
+        "/api/v1/categories",
+        json={
+            "name": "Orphan category",
+            "parent_id": "00000000-0000-0000-0000-000000000001",
+        },
+    )
     child = client.post(
         "/api/v1/categories",
         json={"name": "Sneakers", "parent_id": category.json()["id"]},
@@ -147,6 +135,8 @@ def test_category_specific_attributes_and_recommendations(
     )
 
     assert category.status_code == 201
+    assert missing_parent.status_code == 404
+    assert missing_parent.json()["detail"] == "Parent category not found."
     assert child.status_code == 201
     assert product.status_code == 201
     assert product.json()["category"] == "Sneakers"
@@ -296,6 +286,35 @@ def test_merchant_coordinates_must_be_paired(
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["/api/v1/discovery/nearby", "/api/v1/discovery/nearby/stores"],
+)
+def test_discovery_handlers_validate_location_consistently(
+    api_client: tuple[TestClient, Engine], endpoint: str
+) -> None:
+    client, _ = api_client
+
+    missing_location = client.get(endpoint)
+    incomplete_coordinates = client.get(endpoint, params={"latitude": 6.5})
+    unavailable_gps = client.get(
+        endpoint, params={"latitude": 6.5, "longitude": 3.3}
+    )
+
+    assert missing_location.status_code == 422
+    assert missing_location.json()["detail"] == (
+        "Provide either GPS coordinates or a city/town."
+    )
+    assert incomplete_coordinates.status_code == 422
+    assert incomplete_coordinates.json()["detail"] == (
+        "latitude and longitude must be provided together."
+    )
+    assert unavailable_gps.status_code == 503
+    assert unavailable_gps.json()["detail"] == (
+        "GPS nearby search requires the PostGIS database."
+    )
 
 
 def test_listing_create_update_conflict_and_delete(
